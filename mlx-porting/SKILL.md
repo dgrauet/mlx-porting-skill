@@ -201,6 +201,8 @@ Lock fp16 parity first. Only then apply quantization.
 ## Framework constraints to know
 
 - **Metal command-buffer timeout** (≈10s): long graphs without `mx.eval` calls between steps will hit it. Insert `mx.eval(x)` at natural boundaries (end of a block, between denoising steps).
+- **Watchdog guards go on everywhere**: the timeout depends on the graph size, so a threshold measured on one Mac at a small resolution does not transfer (ltx-2-mlx gated its `mx.eval` guards to ≤ 48 GB Macs; M2 Max 64 GB users then crashed at production resolution). Keep the guards on for all Apple Silicon, measure their overhead (≈1%), and expose an env var to opt out.
+- **A Metal OOM leaves GPU memory locked** for the login session: later runs fail at step 0 on workloads that normally fit, and `mx.clear_cache()` does not help. Log out and back in (or reboot) before retrying, and run heavy jobs one at a time.
 - **Lazy evaluation**: results are only computed on `mx.eval`, `.item()`, `np.array()`, `mx.save_*`, `print`. For timing, call `mx.eval` + `mx.synchronize`. For saving, always `mx.eval` first (see step 4).
 - **Unified memory**: all arrays share one pool — no explicit `.to(device)`. Use `mx.metal.set_memory_limit` if OOM risk.
 - **No in-place mutation**: `x[idx] = y` works but is emulated via copy — don't assume PyTorch's in-place performance characteristics.
@@ -215,7 +217,7 @@ See `references/common-pitfalls.md` for a longer list including the reading-time
 Open these only when you actually need the detail — `SKILL.md` gives the workflow, the references give the depth.
 
 - `references/mlx-docs.md` — Curated official URLs: core framework, nn, fast, custom kernels, quantization, examples, MLX-LM, recent additions.
-- `references/common-pitfalls.md` — The numbered pitfalls with concrete past-failure examples: the layer-level traps (defaults, head-dim misnomer, QKV interleaving, weight layout, norms, flags) and the port-level ones (structural drift, sub-component validation, library behaviour, intent vs execution, substituted components, improvements).
+- `references/common-pitfalls.md` — The numbered pitfalls with concrete past-failure examples: the layer-level traps (defaults, head-dim misnomer, QKV interleaving, weight layout, norms, flags) and the port-level ones (structural drift, sub-component validation, library behaviour, intent vs execution, substituted components, improvements, unverified divergence claims, optimizations without real runs).
 - `references/attention-patterns.md` — Attention translation patterns: standard MHA, GQA, rotary, QKV interleaving detection, SDPA fast path, mask conventions.
 - `references/weight-conversion.md` — Recipe pattern, materialization requirement, per-component split, transpose conventions, quantization scope rules.
 - `references/parity-testing.md` — Test templates, threshold table, isolation strategy when a test fails, the pipeline-level gate, torch-as-optional-dep setup.
