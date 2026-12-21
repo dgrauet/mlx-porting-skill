@@ -1,14 +1,14 @@
-# claude-skill-mlx-porting
+# mlx-porting-skill
 
-[![CI](https://github.com/dgrauet/claude-skill-mlx-porting/actions/workflows/ci.yml/badge.svg)](https://github.com/dgrauet/claude-skill-mlx-porting/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/dgrauet/claude-skill-mlx-porting)](./LICENSE)
-[![Release](https://img.shields.io/github/v/release/dgrauet/claude-skill-mlx-porting)](https://github.com/dgrauet/claude-skill-mlx-porting/releases)
-[![Last commit](https://img.shields.io/github/last-commit/dgrauet/claude-skill-mlx-porting)](https://github.com/dgrauet/claude-skill-mlx-porting/commits/main)
+[![CI](https://github.com/dgrauet/mlx-porting-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/dgrauet/mlx-porting-skill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/dgrauet/mlx-porting-skill)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/dgrauet/mlx-porting-skill)](https://github.com/dgrauet/mlx-porting-skill/releases)
+[![Last commit](https://img.shields.io/github/last-commit/dgrauet/mlx-porting-skill)](https://github.com/dgrauet/mlx-porting-skill/commits/main)
 [![Triggering accuracy](https://img.shields.io/badge/triggering-100%25-brightgreen)](#measured-performance)
 
-A [Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills) that captures the end-to-end workflow for **porting PyTorch / CUDA models to Apple MLX** for inference on Apple Silicon. It distills the pitfalls, conventions, and reusable helpers accumulated across ~10 production MLX ports (LTX-2, Hunyuan3D-2.1, CogVideoX-Fun, Matrix-Game, Mistral-Small, Qwen Image, and others).
+An agent skill in the standard `SKILL.md` format (loaded by [Hermes Agent](https://hermesagent.com/docs/user-guide/features/skills), [Claude Code](https://docs.claude.com/en/docs/claude-code/skills) and other `SKILL.md` loaders) that captures the end-to-end workflow for **porting PyTorch / CUDA models to Apple MLX** for inference on Apple Silicon. It distills the pitfalls, conventions, and reusable helpers accumulated across ~10 production MLX ports (LTX-2, Hunyuan3D-2.1, CogVideoX-Fun, Matrix-Game, Mistral-Small, Qwen Image, and others).
 
-When installed, Claude automatically invokes the skill whenever you start working on an MLX port — scaffolding a new `-mlx` fork, translating attention / RoPE / VAE layers, setting up PyTorch↔MLX parity tests, or diagnosing wrong numerics.
+When installed, the agent invokes the skill automatically whenever you start working on an MLX port — scaffolding a new `-mlx` fork, translating attention / RoPE / VAE layers, setting up PyTorch↔MLX parity tests, or diagnosing wrong numerics.
 
 ## Why this skill
 
@@ -20,7 +20,7 @@ MLX ports fail in subtle, silent ways. The same line of code that works in PyTor
 - Lazy MLX tensors serialized as zeros before materialization
 - PyTorch Conv `(O, I, *K)` vs MLX `(O, *K, I)` weight layout
 
-Each of these has burned a real port. The skill turns this hard-won knowledge into a checklist-driven workflow Claude can follow on your behalf.
+Each of these has burned a real port. The skill turns this hard-won knowledge into a checklist-driven workflow an agent can follow on your behalf.
 
 The layers are the smaller part of the problem. On one port, 77 divergences from the reference were fixed after the first version, most of them outside the network: a scheduler that carried the reference's name and ran another algorithm, library behaviour rewritten from memory, "improved" post-processing, and a status document that said "match" on the strength of one small forward pass. The skill therefore treats a port as everything the reference executes, requires each difference to be marked and justified, and only calls a port validated once the reference pipeline and the MLX one agree on the same inputs and noise.
 
@@ -45,20 +45,35 @@ mlx-porting/
 
 ## Installation
 
-### Option 1 — source copy (recommended for development)
+Keep one checkout and point your agent at it, so there is a single copy to update:
 
 ```bash
-git clone https://github.com/dgrauet/claude-skill-mlx-porting.git
-cp -r claude-skill-mlx-porting/mlx-porting ~/.claude/skills/
+git clone https://github.com/dgrauet/mlx-porting-skill.git
 ```
 
-Claude Code will pick up the skill on next session.
+### Hermes Agent
 
-### Option 2 — `.skill` package
+Add the checkout to the skill search path; Hermes loads `mlx-porting/` in place:
 
-Drop `mlx-porting.skill` into Claude Code:
-- In Claude Code, use `/skill install <path>` (or the UI skill install flow)
-- Or unpack into `~/.claude/skills/` — `.skill` is a tarball with a manifest
+```bash
+hermes config set skills.external_dirs '["/absolute/path/to/mlx-porting-skill"]'
+```
+
+### Claude Code
+
+Link the skill folder instead of copying it:
+
+```bash
+ln -s "$PWD/mlx-porting-skill/mlx-porting" ~/.claude/skills/mlx-porting
+```
+
+The skill is picked up on the next session.
+
+### `.skill` package
+
+Each GitHub release attaches `mlx-porting.skill`, a tarball of `mlx-porting/`. Unpack it
+into your agent's skills directory (for Claude Code, `~/.claude/skills/`, or
+`/skill install <path>`).
 
 ## Usage
 
@@ -71,7 +86,7 @@ Once installed, simply describe your porting task normally. The skill auto-trigg
 - *"How do I use `mx.fast.scaled_dot_product_attention` with GQA?"*
 - *"Write an mlx-forge recipe for my Llama fine-tune"*
 
-Claude reads `SKILL.md`, consults the relevant reference file(s), and applies the 7-step workflow. For conversion-recipe authoring specifically, it delegates to a companion [`mlx-recipe`](https://github.com/dgrauet/claude-skill-mlx-recipe) skill if installed.
+The agent reads `SKILL.md`, consults the relevant reference file(s), and applies the 7-step workflow. For conversion-recipe authoring specifically, it delegates to a companion [`mlx-recipe`](https://github.com/dgrauet/mlx-forge/tree/main/.claude/skills/mlx-recipe) skill (shipped in the mlx-forge repo) if installed.
 
 ## Companion tools
 
