@@ -283,6 +283,22 @@ Two more claims of the same kind in that port:
 
 **Rule:** before each significant optimization commit, run the real pipeline twice: with the feature off, the output must be bit-identical (or > 60 dB) to main; with it on, it must trigger, finish, and be compared against the baseline (PSNR/SSIM and a look at the output). A flag whose baseline run changed bytes is a regression, whatever its speed-up.
 
+## 17. A stale installed copy shadows the local library you are fixing
+
+**What goes wrong:** you fix a shared library (mlx-arsenal, mlx-forge) in its local checkout, `inspect.getfile()` and `__file__` point at the fixed source, its unit tests pass, and the port's output does not change.
+
+**Past failure (ERNIE-Image, April 2026):** a checkerboard hunt stalled because an older `mlx-arsenal==0.2.1` installed in `site-packages` still served part of the import graph, while every sanity check pointed at the editable checkout.
+
+**Rule:** when a library fix has no effect downstream, the first check is `pip show <lib>` (or `uv pip show`) in the port's environment. If the location is `site-packages`, uninstall it and reinstall the local checkout in editable mode, then re-run.
+
+## 18. Per-block parity judged with an absolute tolerance
+
+**What goes wrong:** tightening a transformer port from final-output parity to per-block parity with the same absolute bound (`< 1e-3`) flags rounding as divergence. Block outputs are pre-norm activations: with N(0, 1) input through a trained patch embedding they reach ~350 max (V-JEPA 2.1 ViT-L), so a 2e-2 absolute difference is 6e-5 relative. The final LayerNorm hides that scale.
+
+**Tell-tale:** an absolute error that is largest at block 0 and *decreases* with depth is the activation-magnitude signature, not a bug; real divergence grows with depth.
+
+**Rule:** assert `max|pt - mx| / max|pt|` per block. Instrument the real `model(x)` forward (PyTorch `register_forward_hook`; on the MLX side wrap the `blocks` list with a recording proxy, restored in `finally`) instead of re-deriving the embedding and masking by hand.
+
 ## Reading strategy
 
 When reading PyTorch source before porting, open four files side-by-side:
