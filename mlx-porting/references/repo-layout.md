@@ -199,6 +199,14 @@ Minimum pipeline:
 
 Runners (measured December 2026): GitHub-hosted macOS arm64 runners (`macos-15`, `macos-26`) run MLX, Metal kernels included, but their capacity is constrained: a job can wait from one minute to several hours and is cancelled after 15 minutes in the queue, so plan for automatic reruns. Linux runners start at once and MLX ships Linux CPU wheels, but anything built on a Metal kernel fails there (`[metal_kernel] No Metal back-end`, for instance the mlx-arsenal rasterizer). Intel macOS runners have no MLX wheel. A self-hosted Mac avoids the queue.
 
+**`-mlx` forks keep upstream's `pyproject.toml`, so default CI recipes target upstream code** (VideoX-Fun-mlx was red on every push for 2.5 months):
+
+- Lint the port package only (`ruff check <pkg>_mlx`), never the vendored upstream one, and add `extend-exclude = ["<upstream_pkg>"]` under `[tool.ruff]` so local runs agree.
+- Test on `macos-15` with targeted installs (`pip install mlx mlx-arsenal numpy pytest`, only what the suite imports): a full `uv sync` pulls upstream deps that have no arm64 wheel.
+- Upstream's packaging doesn't list the port package: add `pythonpath = ["."]` under `[tool.pytest.ini_options]`.
+
+Reference workflow: Hunyuan3D-2.1-mlx's `unit-tests` job.
+
 ## Release convention
 
 - Tag semver: `v0.1.0`, `v0.2.0`, etc.
