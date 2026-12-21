@@ -2,7 +2,7 @@
 
 Recurring traps that have broken past ports. Each comes with a concrete failure mode — read these *before* writing MLX code, not after debugging wrong output.
 
-Pitfalls 1 to 8 are about layers and tensors. Pitfalls 9 to 14 are about the port as a whole: what gets ported, from what, and what counts as validated. On the Hunyuan3D-2.1 port, 77 divergences were fixed after the first version, and most belonged to the second group.
+Pitfalls 1 to 8 are about layers and tensors. Pitfalls 9 to 16 are about the port as a whole: what gets ported, from what, and what counts as validated. On the Hunyuan3D-2.1 port, 77 divergences were fixed after the first version, and most belonged to the second group.
 
 ## 1. Constructor defaults silently diverging from model config
 
@@ -263,6 +263,25 @@ Two more claims of the same kind in that port:
 - An MLX-only chunking of the views (`chunk_size=1`) that made `n_views == 1` and silently disabled the multiview attention.
 
 **Rule:** a bad-looking output is a reason to compare with the reference, not to change the algorithm. A deviation needs a measured framework constraint, an `MLX:` comment and a line in the docs, and it is removed when the constraint is gone. An optimization that changes the batch or chunk layout is tested for leaving every branch reachable.
+
+## 15. Acting on an unverified "upstream divergence"
+
+**What goes wrong:** an audit (often by a sub-agent) reports that the port differs from the reference, and a fix is dispatched on the strength of the report. The claim is wrong, and the "fix" moves the port away from the reference.
+
+**Past failures (ltx-2-mlx, October 2026):**
+
+- "Image CRF is never applied": the reference applied it, one call deeper (`_orchestration.py:276`).
+- "res_2s SDE noise must be seeded from `--seed` like upstream": the reference loop takes `noise_seed=-1` and its HQ pipeline never passes the seed, so the port already matched. The proposed fix would have shifted every HQ render; an implementer caught it.
+
+**Rule:** a divergence is a claim about two files. Before fixing one, open the reference at file:line (a local clone, not memory or a summary), quote it in the brief, and tell whoever implements the fix to stop and report if the reference contradicts it.
+
+## 16. Speed optimizations validated by unit tests only
+
+**What goes wrong:** a caching, batching, skipping or attention change ships with tests on shapes and env-var parsing. The default path was modified by accident, or the optimization never triggers, or it degrades the output, and nothing notices.
+
+**Past failure (ltx-2-mlx, May 2026):** four optimization commits (profiling, uncond-skip, batched CFG, EasyCache) were pushed with unit tests only. Real runs later showed uncond-skip at 22 dB (visible degradation) and EasyCache producing anatomy artifacts; only two of the four were shippable.
+
+**Rule:** before each significant optimization commit, run the real pipeline twice: with the feature off, the output must be bit-identical (or > 60 dB) to main; with it on, it must trigger, finish, and be compared against the baseline (PSNR/SSIM and a look at the output). A flag whose baseline run changed bytes is a regression, whatever its speed-up.
 
 ## Reading strategy
 
