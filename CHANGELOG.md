@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0](https://github.com/dgrauet/mlx-porting-skill/compare/v2.4.0...v2.5.0) (2026-12-21)
+
+
+### Features
+
+* **pitfalls:** add [#15](https://github.com/dgrauet/mlx-porting-skill/issues/15) and [#16](https://github.com/dgrauet/mlx-porting-skill/issues/16), Metal constraints and profiling lessons ([#12](https://github.com/dgrauet/mlx-porting-skill/issues/12)) ([76adb28](https://github.com/dgrauet/mlx-porting-skill/commit/76adb28fd6e3cb31134b1e360b59d3a94da4a4ec))
+* **pitfalls:** add [#17](https://github.com/dgrauet/mlx-porting-skill/issues/17) and [#18](https://github.com/dgrauet/mlx-porting-skill/issues/18), and the CI traps of -mlx forks ([#13](https://github.com/dgrauet/mlx-porting-skill/issues/13)) ([56c445a](https://github.com/dgrauet/mlx-porting-skill/commit/56c445aab4223ce8409329bae779b6f61cb4026f))
+
+
+### Documentation
+
+* rename to mlx-porting-skill and document agent-agnostic installs ([#10](https://github.com/dgrauet/mlx-porting-skill/issues/10)) ([99323b3](https://github.com/dgrauet/mlx-porting-skill/commit/99323b3fa34ef37d3377773d1e0334cde255dceb))
+
 ## [2.4.0](https://github.com/dgrauet/claude-skill-mlx-porting/compare/v2.3.0...v2.4.0) (2026-12-11)
 
 
