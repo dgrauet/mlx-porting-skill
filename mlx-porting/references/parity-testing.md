@@ -159,6 +159,19 @@ How fast the fp16 error grows depends on the inputs: the same port measured 0.8%
 
 **Record each run** in the port's status document: date, configuration, dtype of each side, the numbers, and what the comparison does not cover (for instance: the reference ran in float32 on the CPU, not in fp16 on CUDA).
 
+## Two runs drift apart: rounding or bug?
+
+The last step of a sampler cannot tell, because it amplifies any difference. Go through these in order, and announce no cause before the test that proves it.
+
+1. **Control run.** Best control: the reference in bf16 against the reference in fp32, on the same prompt (`upstream-reference-run.md`). Quick substitute: the port against itself with a small change (latents kept in fp32 between steps, 0.1% noise added at the start). The substitute underestimates the floor, because it perturbs the run once and not at every operation. If it ends at 5% and the two implementations at 60%, there is still a real difference to find.
+2. **Same dtype on both sides.** A bf16 graph and a port that computes mostly in fp32 can end more than 50% apart on a few-step distilled model, although both are right. Compare fp32 with fp32.
+3. **First step that differs.** Compare the velocity implied by each step, `(x[i+1] - x[i]) / (sigma[i+1] - sigma[i])`: the state hides an error while the sigmas are close together. If the latents are stored in bf16, use the recorded network output, since their rounding pollutes small steps.
+4. **One forward on identical inputs at that step**, not at another one. Feed both networks the recorded latents, embeddings and sigma. They differ: the network or its scalar inputs. They agree: the code around it.
+5. **Check the plumbing by replay.** Record the arguments and outputs of each network call, replay one call, and recompute the scheduler step by hand.
+6. **Change one input at a time**: text embeddings, audio, timestep, latent dtype. After the fix, rerun the whole trajectory: the drift must fall to about the distance between the reference in bf16 and in fp32.
+
+A patched copy of the port in the scratch directory is enough for all of this. Print the module's `__file__` to prove that the copy ran.
+
 ## Non-neural code
 
 Renderers, texture baking, inpainting and image operations get the same treatment as layers. Import the reference class into the test, replace only what cannot run (a CUDA rasterizer extension becomes a stand-in with the same interface), and compare method by method on the same inputs:

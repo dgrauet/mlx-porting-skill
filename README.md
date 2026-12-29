@@ -28,16 +28,19 @@ The layers are the smaller part of the problem. On one port, 77 divergences from
 
 ```
 mlx-porting/
-├── SKILL.md                        # 7-step workflow, reading-time traps, pipeline parity gate
+├── SKILL.md                        # Choice of route, 7-step workflow, reading-time traps, pipeline parity gate
 ├── references/
 │   ├── mlx-docs.md                 # Curated official MLX URLs (core, nn, fast, quant, WWDC25…)
-│   ├── common-pitfalls.md          # 14 numbered pitfalls with concrete past-failure examples
+│   ├── common-pitfalls.md          # Numbered pitfalls with concrete past-failure examples
 │   ├── attention-patterns.md       # Standard MHA / GQA / RoPE / interleaved QKV / SDPA fast path
 │   ├── weight-conversion.md        # mlx-forge recipe pattern, materialization rule, transpose
 │   ├── parity-testing.md           # PT↔MLX test templates, threshold table, bisection, pipeline gate
 │   ├── reference-oracle.md         # Running the unmodified reference on a Mac (shims, blockwise attention)
+│   ├── upstream-reference-run.md   # Upstream's model at production size on MPS, from the MLX pack
+│   ├── generated-networks.md       # MLX networks generated with torch.export, under the upstream pipeline
 │   └── repo-layout.md              # `-mlx` fork standard layout, pyproject, HF auto-download
 ├── scripts/
+│   ├── torch_to_mlx.py             # Generate an MLX function from a torch module, swap it in a pipeline
 │   └── parity_helpers.py           # Reusable PT↔MLX helpers (assert_parity, load_pt_state_into_mx…)
 └── evals/
     └── evals.json                  # Seven representative test cases used to validate the skill
@@ -86,7 +89,7 @@ Once installed, simply describe your porting task normally. The skill auto-trigg
 - *"How do I use `mx.fast.scaled_dot_product_attention` with GQA?"*
 - *"Write an mlx-forge recipe for my Llama fine-tune"*
 
-The agent reads `SKILL.md`, consults the relevant reference file(s), and applies the 7-step workflow. For conversion-recipe authoring specifically, it delegates to a companion [`mlx-recipe`](https://github.com/dgrauet/mlx-forge/tree/main/.claude/skills/mlx-recipe) skill (shipped in the mlx-forge repo) if installed.
+The agent reads `SKILL.md`, consults the relevant reference file(s), helps choose between PyTorch on MPS, generated networks and a hand port, then applies the 7-step workflow. For conversion-recipe authoring specifically, it delegates to a companion [`mlx-recipe`](https://github.com/dgrauet/mlx-forge/tree/main/.claude/skills/mlx-recipe) skill (shipped in the mlx-forge repo) if installed.
 
 ## Companion tools
 

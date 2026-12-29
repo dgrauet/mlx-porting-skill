@@ -299,6 +299,14 @@ Two more claims of the same kind in that port:
 
 **Rule:** assert `max|pt - mx| / max|pt|` per block. Instrument the real `model(x)` forward (PyTorch `register_forward_hook`; on the MLX side wrap the `blocks` list with a recording proxy, restored in `finally`) instead of re-deriving the embedding and masking by hand.
 
+## 19. The timestep rounded to the model dtype
+
+**What goes wrong:** the port creates the sigma in bf16, or casts the timestep to bf16 on entry "to match the weights", then multiplies it by 1000. bf16 keeps 8 significant bits, so between 512 and 1024 the timestep moves in steps of 4: 993.75 becomes 992. Few-step distilled models have several sigmas close to 1 and react strongly to that shift.
+
+**Why tests miss it:** nothing fails and the output looks good. A parity test at sigma 1.0 or 0.5 passes, because those values are exact in bf16. On a distilled video DiT, one forward at an inexact sigma was 6% to 25% off, and the final latents about 50% off. With the exact timestep, one forward came back to 0.3% in fp32.
+
+**Rule:** keep the sigma and the timestep in fp32 through the scaling and the sinusoidal embedding, and cast the embedding, as upstream does (`timesteps_proj.to(dtype=hidden_dtype)`). Look for every cast, because one left upstream of the fix cancels it: the sampler loops, the scheduler helpers, the model's entry point, the per-modality sigmas (`grep -rnE "(sigma|timestep|sig).*bfloat16"`). Run the parity tests at sigmas of the real schedule that bf16 cannot represent, such as 0.99375 or 0.975.
+
 ## Reading strategy
 
 When reading PyTorch source before porting, open four files side-by-side:
