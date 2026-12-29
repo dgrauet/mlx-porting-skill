@@ -109,8 +109,10 @@ Both diffusers' processors and custom ones look the function up on `torch.nn.fun
 
 Other levers, all outside the reference's code:
 
+- Run on MPS and load the transformer blocks one at a time from the MLX pack: `upstream-reference-run.md`. First choice for a large DiT, because the network stays the unmodified reference.
 - `pipeline.vae.enable_slicing()` decodes one sample at a time (a diffusers API; same images).
 - Load only the components under test.
+- Replace only the network by its generated MLX version in fp32, reading the weights of the MLX pack (`generated-networks.md`). The upstream pipeline stays the reference, and a 22B DiT in q4 runs on a 32 GB Mac. The network is then no longer the unmodified reference: first compare it with torch at reduced size, and say so in the report.
 
 Measured on a 32 GB Mac, for an SD-2.1-size UNet with multiview attention, 6 views at 512 px, 15 steps: the reference takes 30 minutes on the CPU and stays under 20 GB resident. That is cheap next to shipping a port that was only compared at a quarter of the size.
 

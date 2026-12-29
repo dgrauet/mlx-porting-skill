@@ -37,6 +37,7 @@ If output looks almost-right but subtly off (color tint, slight blur, minor drif
 ## Workflow
 
 ```
+0. Choose the route      → PyTorch MPS, generated networks, or a hand port
 1. Read reference        → inventory everything it executes; exact shapes, configs, math
 2. Scaffold -mlx fork    → mirror the upstream tree, additive *_mlx.py files
 3. Translate             → statement by statement, keep names/shapes aligned
@@ -47,6 +48,20 @@ If output looks almost-right but subtly off (color tint, slight blur, minor drif
 ```
 
 Never skip step 5 or step 6. Step 5 localizes a bug; only step 6 shows that none is left. Until step 6 passes at the production configuration the port is "running", not "validated".
+
+## Step 0 — Choose the route: MPS, generated, or by hand
+
+Try the routes in this order and stop at the first one that is good enough. All three can be measured with random weights, without a download.
+
+1. **PyTorch on MPS, nothing ported.** Time one forward on `mps` against MLX, and compare the weights in 16 bits (parameters × 2 bytes) with the Mac's memory. On a ViT-L, MPS was within 3% of MLX: a port of such a model has to be justified by something else than speed. On a video DiT it took about 50% longer, and a 22B model in 16 bits does not fit in 32 GB.
+2. **Generated networks**, when MPS is too slow or the model needs MLX quantization. Run them through `scripts/torch_to_mlx.py` at reduced size: it takes seconds per network and shows which parts need hand work. With `swap()`, the upstream pipeline runs unmodified with its networks on MLX, which avoids the surrounding-code bugs that cost past ports the most. A missing op is usually a one-liner; otherwise port that network by hand.
+3. **Hand port (steps 1 to 7)**, when the model has users and needs what the other routes lack: tiled decoding, block streaming, fused kernels, no torch dependency.
+
+Give the user the measured numbers for each route and let them choose. The Step 6 gate applies to every route.
+
+**An existing hand port can be audited with the generated route**: an fp32 generated network fed with the same inputs is a reference that runs on the Mac at production size.
+
+Setup, evidence, limits and pitfalls: `references/generated-networks.md`.
 
 ## Step 1 — Read the reference carefully
 
@@ -62,7 +77,7 @@ Then read the PyTorch source with a skeptical eye for the recurring traps below.
 - [ ] **Weight layout** — PyTorch Conv is `(O, I, *K)`, MLX is `(O, *K, I)`. Linear is identical. Embedding is identical. Conv transpose has its own rule.
 - [ ] **Normalization semantics** — RMSNorm, GroupNorm, LayerNorm have different default epsilons across frameworks. AdaLN variants differ (additive-only vs `x*(1+scale)+shift`).
 - [ ] **Non-obvious flags** — `qk_norm`, `pre_norm`, `use_bias`, `cross_attention_dim`, activation choice (GEGLU vs SwiGLU vs GELU). Cross-check against config, not defaults.
-- [ ] **Runtime dtype policy** — find the reference's *execution* dtype, not just the checkpoint dtype: `torch_dtype=`, `variant='fp16'`, `.half()`, `.to(device, dtype)`, autocast blocks. The port must drive activations in the SAME dtype end-to-end. Record upstream's deliberate fp32 islands (timestep embedding computed fp32 then cast, scheduler internals with `prev_sample.to(model_dtype)` recast, RoPE cos/sin `.float()` then `.to(x.dtype)`) and replicate the cast-back points exactly.
+- [ ] **Runtime dtype policy** — find the reference's *execution* dtype, not just the checkpoint dtype: `torch_dtype=`, `variant='fp16'`, `.half()`, `.to(device, dtype)`, autocast blocks. The port must drive activations in the SAME dtype end-to-end. Record upstream's deliberate fp32 islands (timestep embedding computed fp32 then cast, scheduler internals with `prev_sample.to(model_dtype)` recast, RoPE cos/sin `.float()` then `.to(x.dtype)`) and replicate the cast-back points exactly. The sigma and the timestep stay fp32 up to the sinusoidal embedding: see pitfall #19.
 - [ ] **Wrapper call chain** — port the code the reference *actually invokes*, not just the network module. Third-party wrappers (`RealESRGANer.enhance()`, diffusers pipeline helpers) own preprocessing, padding, channel conventions, and output quantization (`.round()` vs a truncating `astype`); rewriting them from scratch instead of transposing them line by line is where divergence hides. Read the caller and the callee TOGETHER — contract violations between them are invisible in either file alone (Hunyuan3D fed PIL-RGB into cv2-BGR-assuming `enhance()`, so the reference net ran channel-swapped). Parity tests inject prepared tensors and never cover these edges. When the reference behavior is itself a bug, port it as it executes and tell the user; correcting it is their decision, marked and documented as a deviation.
 - [ ] **Library behaviour** — the reference's numbers include what its libraries do: diffusers `Downsample2D` pads on one side only, `F.normalize` and `F.cosine_similarity` clamp their denominators, `VaeImageProcessor` rounds, `vae.encode()` returns a distribution that the pipeline samples, an image processor resizes and crops. Read the library source for every call; do not write the "equivalent" from memory. See pitfall #11.
 - [ ] **Execution, not intent** — port what runs with the arguments it actually receives: an argument the caller never passes stays at its default, an in-place write on an aliased tensor stays aliased, a concatenate-then-reshape keeps its interleaving. Code written from an understanding of what the reference means to do is a rewrite. See pitfall #12.
@@ -167,6 +182,8 @@ Tests should treat PyTorch as an **optional dev dependency** (`pip install -e ".
 
 Complementary invariant tests (what `mlx-arsenal` uses internally) are useful but **do not replace** PT↔MLX parity — they only catch self-consistency bugs.
 
+**Print the reference's magnitude next to the error.** An error of exactly 0 is a warning: with random weights, a zero-initialized output layer (AdaLN-zero, `proj_out`) makes both sides return zeros, and any port passes. Give all-zero parameters random values before comparing.
+
 **Test at a size where every branch runs.** A tiling path that starts at 3072 px is not covered by a 512 px test, and an 8×8 latent does not exercise a multiview attention.
 
 **Important caveat — parity at small scale is necessary but not sufficient.** Tests with `hidden=256, num_layers=2` and random weights miss bugs that only trigger at production scale (bf16 precision accumulating over 36 layers, RoPE with real position distributions, text conditioning at trained magnitudes). Add an **end-to-end noise-path smoke test** — decode random Gaussian through the full post-DiT chain (BN inverse → unpatch → VAE.decode) — to the smoke suite. If that output has any periodic pattern, one of those spatial ops is broken at the production config, regardless of what the layer-level parity tests say. See pitfall #7 in `common-pitfalls.md` for the three-test diagnostic.
@@ -176,10 +193,10 @@ Complementary invariant tests (what `mlx-arsenal` uses internally) are useful bu
 Only run after layer-level parity is green. This step decides whether the port is validated; a plausible image does not.
 
 - **One script runs both pipelines**: the reference pipeline, unmodified, and the MLX one, on the same inputs, with every random draw injected on both sides (initial latents, VAE posterior samples). It records the latents after every denoising step and the final outputs. See `references/parity-testing.md` for the layout and `references/reference-oracle.md` for running the reference locally.
-- **Read the trajectory, not only the end.** With MLX in float32 the two pipelines agree to float precision over the whole trajectory (relative error around 1e-5). In the runtime dtype (fp16) the error is a few 1e-4 after the first step and grows smoothly to about 1% at the last one, with decoded images within about 0.3/255. Percents after the first step mean a bug in the model or its conditioning; a jump at one step means the scheduler.
+- **Read the trajectory, not only the end.** With MLX in float32 the two pipelines agree to float precision over the whole trajectory (relative error around 1e-5). In the runtime dtype (fp16) the error is a few 1e-4 after the first step and grows smoothly to about 1% at the last one, with decoded images within about 0.3/255. Percents after the first step mean a bug in the model or its conditioning; a jump at one step means the scheduler. Few-step distilled models amplify rounding far more: compare fp32 with fp32 there, and never call a drift "rounding" without measuring how far the reference in bf16 ends from itself in fp32 ("Two runs drift apart" in `references/parity-testing.md`).
 - **At the production configuration**: resolution, number of views or frames, steps, guidance. Smaller configurations are stages on the way, not the gate.
 - **Not a diffusion model?** The gate is the same with other checkpoints: logits on the same token ids and the greedy-decoded tokens for an LLM, the waveform on the same latents for a vocoder, the mesh on the same latents for a shape decoder.
-- **"The reference does not fit in memory" is a harness problem.** Compute its attention by blocks of query rows, decode one sample at a time, run it on the CPU in float32. If it still cannot run, the report says "not verified at production size" and the user is asked; the port is not declared validated on a smaller run.
+- **"The reference does not fit in memory" is a harness problem.** Load its transformer blocks one at a time on MPS from the MLX pack (`references/upstream-reference-run.md`), or compute its attention by blocks of query rows, decode one sample at a time and run it on the CPU in float32. If it still cannot run, the report says "not verified at production size" and the user is asked; the port is not declared validated on a smaller run.
 - **Verify kernel dtypes at runtime** (`smeltr record` + op summary, or `MLX_METAL_DEBUG` traces): dominant gemm/attention kernels must be in the reference dtype (`steel_gemm_*_float16_float16`, `steel_attention_float16`). Any `*_float32_float16_*` gemm or `v_copyfloat16float32` in the top ops is a dtype leak — fp16 weights being upcast on every use. Layer parity tests can't catch this (they run fp32 by design), and the output still *looks* correct; the cost is silent (Hunyuan3D-2.1: ~45% of Stage 1 GPU time). Before removing an fp32 island, check the reference: an `autocast` exclusion or a `.float()` there is iso-upstream and stays (Matrix-Game-3 fp32 GEMMs); a runtime fp32 where the reference runs bf16 end to end is a deviation to fix (VOID: −23% wall).
 - **Locate a costly op by bisection-neutralisation**: replace candidate blocks with a no-op of the same shape and re-measure. Wrapping blocks in profiling scopes with a forced `mx.eval` moves the work it is supposed to measure.
 - **Judge an optimization on wall time.** Removing 99% of the GPU copies of a fused RoPE cut wall time by 4% (vjepa2): pipelined copies overlap other work.
@@ -198,6 +215,7 @@ Lock fp16 parity first. Only then apply quantization.
 - `nn.quantize(model, group_size=64, bits=4)` — standard 4-bit for transformer Linears.
 - `group_size=128, bits=8` — higher-quality fallback.
 - MLX 0.30+: NVFP4 / MXFP8 / 3,5,6-bit QMV also available (see `references/mlx-docs.md` for current status).
+- **LoRA on a quantized pack: below 8 bits, keep it unfused** (`W_q·x + scale·B(A·x)`). Fusing means dequantize, add the delta, re-quantize, and a delta smaller than the quantization step is mostly rounded away. Nothing fails: every key matches and the output just looks as if the LoRA were off. To diagnose, measure per layer how much of the delta survives (projection of `fused − base` on the LoRA delta, 1.0 = intact), then compare a fused and an unfused render at the same seed.
 - Verify post-quant with the same parity harness at relaxed thresholds (int4 typically `max_abs < 5e-2` vs fp16 ref).
 
 ## Framework constraints to know
@@ -210,7 +228,7 @@ Lock fp16 parity first. Only then apply quantization.
 - **No in-place mutation**: `x[idx] = y` works but is emulated via copy — don't assume PyTorch's in-place performance characteristics.
 - **bf16 support**: full on M-series GPU; some reductions still fp32 internally.
 - **RNG**: `mx.random` uses a different algorithm than PyTorch. Seeds are not cross-compatible — for parity tests, generate on one side (numpy) and inject on both.
-- **Type promotion is stricter than PyTorch's**: torch treats 0-d tensors and Python scalars as weak (a fp32 scalar sigma × fp16 latents stays fp16), MLX only weakens Python scalars — any fp32 `mx.array` (0-d included) promotes the whole expression to fp32. `mx.zeros`, `mx.ones`, `mx.random.normal`, and `mx.array(np_fp32)` all default to fp32: pass `dtype=` at every activation entry point (latents, preprocessed inputs, normalization stats, routing/one-hot buffers), or the model silently runs fp32 with per-use weight upcasts. Mirror upstream's `.to(dtype)` with `module.set_dtype(dtype)` at load.
+- **Type promotion is stricter than PyTorch's**: torch treats 0-d tensors and Python scalars as weak (a fp32 scalar sigma × fp16 latents stays fp16), MLX only weakens Python scalars — any fp32 `mx.array` (0-d included) promotes the whole expression to fp32. `mx.zeros`, `mx.ones`, `mx.random.normal`, and `mx.array(np_fp32)` all default to fp32: pass `dtype=` at every activation entry point (latents, preprocessed inputs, normalization stats, routing/one-hot buffers), or the model silently runs fp32 with per-use weight upcasts. Do not stop such a leak by creating the sigma in bf16, which changes its value (pitfall #19): keep it fp32 and cast the result of the expression. Mirror upstream's `.to(dtype)` with `module.set_dtype(dtype)` at load.
 
 See `references/common-pitfalls.md` for a longer list including the reading-time traps.
 
@@ -219,15 +237,18 @@ See `references/common-pitfalls.md` for a longer list including the reading-time
 Open these only when you actually need the detail — `SKILL.md` gives the workflow, the references give the depth.
 
 - `references/mlx-docs.md` — Curated official URLs: core framework, nn, fast, custom kernels, quantization, examples, MLX-LM, recent additions.
-- `references/common-pitfalls.md` — The numbered pitfalls with concrete past-failure examples: the layer-level traps (defaults, head-dim misnomer, QKV interleaving, weight layout, norms, flags) and the port-level ones (structural drift, sub-component validation, library behaviour, intent vs execution, substituted components, improvements, unverified divergence claims, optimizations without real runs).
+- `references/common-pitfalls.md` — The numbered pitfalls with concrete past-failure examples: the layer-level traps (defaults, head-dim misnomer, QKV interleaving, weight layout, norms, flags) and the port-level ones (structural drift, sub-component validation, library behaviour, intent vs execution, substituted components, improvements, unverified divergence claims, optimizations without real runs, rounded timesteps).
 - `references/attention-patterns.md` — Attention translation patterns: standard MHA, GQA, rotary, QKV interleaving detection, SDPA fast path, mask conventions.
 - `references/weight-conversion.md` — Recipe pattern, materialization requirement, per-component split, transpose conventions, quantization scope rules.
 - `references/parity-testing.md` — Test templates, threshold table, isolation strategy when a test fails, the pipeline-level gate, torch-as-optional-dep setup.
 - `references/reference-oracle.md` — Running the unmodified reference on Apple Silicon: imports without training dependencies, CUDA shims, stand-ins for CUDA extensions, noise injection, blockwise attention so a full-size run fits in memory.
+- `references/upstream-reference-run.md` — Running upstream's model and sampling loop at production size on MPS, block by block, on the weights of the MLX pack: loader code, ancestral noise, several stages, LoRA, noise floor, what to test after a fix that changes renders.
+- `references/generated-networks.md` — Generating the MLX networks with `torch.export` and running them under the unmodified upstream pipeline: comparison with MPS, setup, what is proven, loading an MLX pack, auditing a hand port, pitfalls.
 - `references/repo-layout.md` — `-mlx` fork standard layout, monorepo vs single-package, HF auto-download wiring, README conventions.
 
 ## Bundled scripts
 
+- `scripts/torch_to_mlx.py` — `convert(module, inputs)` generates an MLX function from a torch module; `swap(module, name)` makes a torch pipeline run that module on MLX. Used by Step 0.
 - `scripts/parity_helpers.py` — Reusable helpers for PyTorch vs MLX parity tests: `make_seeded_input`, `pt_to_mx`, `mx_to_np`, `transpose_pt_conv`, `load_pt_state_into_mx`, `assert_parity`, `tensor_stats`. Copy into your `-mlx` fork at `tests/parity/_helpers.py` when setting up parity testing rather than rewriting from scratch each port.
 
 ## When to stop and ask the user
