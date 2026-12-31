@@ -172,6 +172,16 @@ The last step of a sampler cannot tell, because it amplifies any difference. Go 
 
 A patched copy of the port in the scratch directory is enough for all of this. Print the module's `__file__` to prove that the copy ran.
 
+### Two modes of the port differ (resident and streamed, compiled and eager)
+
+Two execution modes of the same weights can give visibly different videos without a bug, and a final PSNR cannot tell which case it is. Isolate it with single forwards, which take seconds to minutes instead of full renders:
+
+1. **Two controls first**: repeat one mode exactly (is it deterministic?), and compare the same two modes on a checkpoint known to be good. If that one shows the same gap, the new weights or format are not the cause.
+2. **One forward per arm on recorded inputs** (latents, embeddings, positions and sigma of a real run, for each stage), and one switch changed per arm: compiled block or eager block, each caching or deduplication option on and off, resident or streamed weights. Report `array_equal` and the relative error for every arm.
+3. **Read the arms**: the arm that restores exact equality names the cause. Streamed weights run through the eager block must equal the resident model bit for bit; if they do not, the binding or the layout conversion is wrong. A gap that only appears with `mx.compile` is rounding, since fused operations round differently: about 2e-4 per forward on a 4-bit video DiT, which 11 ancestral steps turned into 23-24 dB between the final videos.
+4. **Rounding can still be worth removing**, because identical modes make every later comparison a simple checksum. Compile the parts of the block one by one (norm, modulation, attention, gate, feed-forward) and compare each with its eager version. In that DiT only the sigmoid of the attention gate differed, by one unit in the last place, once fused with the bias add and the scaling around it. A layout op (transpose, reshape) on each side of the sigmoid kept it out of the fused kernel: the block stayed compiled, at the same speed, and both modes gave the same video and audio checksums (dgrauet/ltx-2-mlx#286).
+5. **Limit the claim to what was measured.** "Byte-identical" holds for one model, quantization, compute dtype and chip. Do not carry it over to another combination without running it.
+
 ## Non-neural code
 
 Renderers, texture baking, inpainting and image operations get the same treatment as layers. Import the reference class into the test, replace only what cannot run (a CUDA rasterizer extension becomes a stand-in with the same interface), and compare method by method on the same inputs:
