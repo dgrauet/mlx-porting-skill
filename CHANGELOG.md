@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.1](https://github.com/dgrauet/mlx-porting-skill/compare/v2.5.0...v2.5.1) (2027-01-01)
+
+
+### Documentation
+
+* **skill:** explain how to compare two execution modes of a port ([#15](https://github.com/dgrauet/mlx-porting-skill/issues/15)) ([54f2cdc](https://github.com/dgrauet/mlx-porting-skill/commit/54f2cdced5091efef714970c9eb9d54dc5795404))
+* **skill:** say how to make two execution modes identical ([#17](https://github.com/dgrauet/mlx-porting-skill/issues/17)) ([6138216](https://github.com/dgrauet/mlx-porting-skill/commit/61382166a2ef038d70d12f3e89320454ae5e638b))
+
 ## [2.5.0](https://github.com/dgrauet/mlx-porting-skill/compare/v2.4.0...v2.5.0) (2026-12-29)
 
 
